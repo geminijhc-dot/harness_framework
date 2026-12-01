@@ -1,6 +1,8 @@
 """report.py 집계 테스트."""
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -62,3 +64,59 @@ def test_render_no_budget_warning_when_within():
 
 def test_render_empty():
     assert "기록이 없습니다" in rp.render([], Path("."))
+
+
+# --- phase 이후 fix 커밋 ---
+
+def _git(cwd, *args, date=None):
+    env = dict(os.environ)
+    if date:
+        env.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                   cwd=cwd, check=True, capture_output=True, env=env)
+
+
+def _commit(root, path, subject, date):
+    (root / path).write_text(subject, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", subject, date=date)
+
+
+def _phase(root, completed_at=None):
+    d = root / "phases" / "0-mvp"
+    d.mkdir(parents=True)
+    idx = {"project": "T", "phase": "mvp", "steps": []}
+    if completed_at:
+        idx["completed_at"] = completed_at
+    (d / "index.json").write_text(json.dumps(idx), encoding="utf-8")
+
+
+def test_post_phase_fixes_lists_only_later_fixes_to_phase_files(tmp_path):
+    _git(tmp_path, "init", "-q")
+    _phase(tmp_path, completed_at="2026-01-02T00:00:00+0900")
+    _commit(tmp_path, "app.py", "feat(mvp): step 0 — core", "2026-01-01T10:00:00+09:00")
+    _commit(tmp_path, "other.py", "chore: unrelated", "2026-01-01T11:00:00+09:00")
+    _commit(tmp_path, "app.py", "fix(core): before the phase completed", "2026-01-01T12:00:00+09:00")
+    _commit(tmp_path, "app.py", "fix(core): handle empty input", "2026-01-03T10:00:00+09:00")
+    _commit(tmp_path, "other.py", "fix: a file the phase did not touch", "2026-01-03T11:00:00+09:00")
+    _commit(tmp_path, "app.py", "feat: a new feature, not a fix", "2026-01-03T12:00:00+09:00")
+    _commit(tmp_path, "app.py", "fixup naming is not a fix commit", "2026-01-03T13:00:00+09:00")
+
+    fixes = rp.post_phase_fixes(tmp_path, "0-mvp")
+    assert [f["subject"] for f in fixes] == ["fix(core): handle empty input"]
+    assert len(fixes[0]["sha"]) == 40
+
+
+def test_post_phase_fixes_empty_until_phase_completes(tmp_path):
+    _git(tmp_path, "init", "-q")
+    _phase(tmp_path)
+    _commit(tmp_path, "app.py", "feat(mvp): step 0 — core", "2026-01-01T10:00:00+09:00")
+    _commit(tmp_path, "app.py", "fix(core): handle empty input", "2026-01-03T10:00:00+09:00")
+    assert rp.post_phase_fixes(tmp_path, "0-mvp") == []
+
+
+def test_render_fixes():
+    assert "0건" in rp.render_fixes([])
+    text = rp.render_fixes([{"sha": "a" * 40, "subject": "fix(core): handle empty input"}])
+    assert "1건" in text
+    assert "aaaaaaa fix(core): handle empty input" in text

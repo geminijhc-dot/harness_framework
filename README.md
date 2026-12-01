@@ -36,6 +36,7 @@ Claude Code로 기능을 **step 단위로 나눠 자동 구현**하는 하네스
 .claude/settings.json          # 이미 있다면 hooks 항목만 합칩니다
 scripts/execute.py             # step 실행기
 scripts/report.py              # 측정 리포트
+.claude/agents/step-spec-reviewer.md  # /harness D-4 — 실행 전 step 스펙 검토
 CLAUDE.md                      # 템플릿 — 프로젝트에 맞게 채움
 docs/                          # 템플릿 — 프로젝트에 맞게 채움
 ```
@@ -77,7 +78,7 @@ step 실행 중의 검증은 Stop hook이 아니라 AC 재검증이 담당하므
 
 ## 사용 흐름
 
-1. **설계** — Claude Code에서 `/harness`를 실행합니다. 문서를 읽고 논의한 뒤 step 계획 초안을 만들고, 승인하면 `phases/<task>/` 아래에 `index.json`과 `step{N}.md`를 생성합니다.
+1. **설계** — Claude Code에서 `/harness`를 실행합니다. 문서를 읽고 논의한 뒤 step 계획 초안을 만들고, 승인하면 `phases/<task>/` 아래에 `index.json`과 `step{N}.md`를 생성합니다. 생성 후 `step-spec-reviewer` 에이전트가 step 파일을 docs와 대조해 조건 누락이나 실패 처리 누락을 보고하고, 고를 것만 반영합니다.
 2. **실행**
 
    ```bash
@@ -86,13 +87,14 @@ step 실행 중의 검증은 Stop hook이 아니라 AC 재검증이 담당하므
    uv run --no-project python scripts/execute.py <task>   # Windows (Python 미설치 시)
    ```
 
-3. **회고**
+3. **phase 종료 확인** — PR 전에 `/review`로 검토하고, mock으로만 검증한 부분은 실제 환경에서 주요 흐름을 확인합니다. 찾은 결함은 테스트를 먼저 쓰고 `fix:`로 커밋합니다(`/harness`의 "E-2").
+4. **회고**
 
    ```bash
    python3 scripts/report.py <task>
    ```
 
-   step별 시도 수, 잘못된 완료 보고(세션은 완료라 했지만 검증 실패), 비용·턴·시간·프롬프트 크기와, 실패한 시도의 세션 기록(transcript) 경로를 보여줍니다. 숫자만 보지 말고 실패한 세션 기록을 직접 읽어 원인(step 범위, AC 부실, 문서 부족, 환경 문제)을 찾고, 한 번에 한 가지만 바꿉니다. 자세한 절차는 `/harness`의 "F. 회고"에 있습니다.
+   step별 시도 수, 잘못된 완료 보고(세션은 완료라 했지만 검증 실패), 비용·턴·시간·프롬프트 크기와, 실패한 시도의 세션 기록(transcript) 경로를 보여줍니다. phase가 끝난 뒤 그 phase의 파일을 고친 `fix` 커밋도 보여줍니다. AC를 통과한 뒤에 드러난 결함이므로, 첫 시도 통과율이 높아도 이 목록이 길면 AC나 step 설계가 약한 것입니다. 숫자만 보지 말고 실패한 세션 기록을 직접 읽어 원인(step 범위, AC 부실, 문서 부족, 환경 문제)을 찾고, 한 번에 한 가지만 바꿉니다. 자세한 절차는 `/harness`의 "F. 회고"에 있습니다.
 
 ### 실패했을 때
 
@@ -103,7 +105,7 @@ step 실행 중의 검증은 Stop hook이 아니라 AC 재검증이 담당하므
 
 - step 세션은 `--dangerously-skip-permissions`로 실행됩니다(사람 확인 없이 명령 실행). 위험 명령 차단 hook은 **패턴 기반의 최소 안전장치**일 뿐 완전한 격리가 아닙니다. 중요한 환경에서는 컨테이너나 VM 안에서 실행하세요.
 - hook은 명령 전체 문자열을 검사하므로, 커밋 메시지나 데이터 안에 위 패턴이 들어 있어도 차단될 수 있습니다.
-- 프롬프트가 30,000자를 넘으면 경고가 나옵니다. 매 step에 `CLAUDE.md`와 `docs/*.md` 전체가 들어가기 때문이며, 경고가 나오면 문서를 줄이거나 나누는 것을 검토하세요.
+- 프롬프트가 30,000자를 넘으면 경고가 나옵니다. 매 step에 `CLAUDE.md`와, step 파일의 `## 읽어야 할 파일`에 적힌 `docs/*.md`(적힌 것이 없으면 전부)가 들어가기 때문입니다. 경고가 나오면 step마다 필요한 문서만 적었는지 확인하고, 그래도 크면 문서를 줄이거나 나누는 것을 검토하세요.
 
 ## 하네스 자체 개발
 

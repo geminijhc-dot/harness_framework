@@ -92,9 +92,8 @@ class StepExecutor:
         self._print_header()
         self._check_blockers()
         self._checkout_branch()
-        guardrails = self._load_guardrails()
         self._ensure_created_at()
-        self._execute_all_steps(guardrails)
+        self._execute_all_steps()
         self._finalize()
 
     # --- timestamps ---
@@ -197,14 +196,22 @@ class StepExecutor:
 
     # --- guardrails & context ---
 
-    def _load_guardrails(self) -> str:
+    @staticmethod
+    def _load_guardrails(step_md: str = "") -> str:
+        """CLAUDE.md와, step 파일 '## 읽어야 할 파일'에 적힌 docs만 넣는다. 적힌 docs가 없으면 전부 넣는다.
+        이유: 모든 docs를 매번 넣으면 프롬프트 예산을 넘기 쉽고, step과 무관한 문서(예: DB step의 UI 가이드)가 섞인다."""
         sections = []
         claude_md = ROOT / "CLAUDE.md"
         if claude_md.exists():
             sections.append(f"## 프로젝트 규칙 (CLAUDE.md)\n\n{claude_md.read_text(encoding='utf-8')}")
         docs_dir = ROOT / "docs"
         if docs_dir.is_dir():
-            for doc in sorted(docs_dir.glob("*.md")):
+            read_section = re.search(r"^## 읽어야 할 파일[ \t]*\n(.*?)(?=^## |\Z)", step_md, re.M | re.S)
+            named = set(re.findall(r"docs/([\w-]+)\.md", read_section.group(1))) if read_section else set()
+            docs = sorted(docs_dir.glob("*.md"))
+            if named & {d.stem for d in docs}:
+                docs = [d for d in docs if d.stem in named]
+            for doc in docs:
                 sections.append(f"## {doc.stem}\n\n{doc.read_text(encoding='utf-8')}")
         return "\n\n---\n\n".join(sections) if sections else ""
 
@@ -425,7 +432,7 @@ class StepExecutor:
 
     # --- 실행 루프 ---
 
-    def _execute_single_step(self, step: dict, guardrails: str) -> bool:
+    def _execute_single_step(self, step: dict) -> bool:
         """단일 step 실행 (재시도 포함). 완료되면 True, 실패/차단이면 False."""
         step_num, step_name = step["step"], step["name"]
         done = sum(1 for s in self._read_json(self._index_file)["steps"] if s["status"] == "completed")
@@ -437,6 +444,7 @@ class StepExecutor:
         if step_file.exists() and ac_script is None:
             print(f"  ERROR: {step_file} 에 '## Acceptance Criteria' bash 블록이 없어 검증할 수 없습니다.")
             sys.exit(1)
+        guardrails = self._load_guardrails(step_md)
 
         # 세션 커밋 회수와 테스트 삭제 검사의 기준점. 실패 시도는 커밋하지 않으므로 재시도 간에 유지된다.
         base = self._head()
@@ -562,7 +570,7 @@ class StepExecutor:
 
         return False  # unreachable
 
-    def _execute_all_steps(self, guardrails: str):
+    def _execute_all_steps(self):
         while True:
             index = self._read_json(self._index_file)
             pending = next((s for s in index["steps"] if s["status"] == "pending"), None)
@@ -577,7 +585,7 @@ class StepExecutor:
                     self._write_json(self._index_file, index)
                     break
 
-            self._execute_single_step(pending, guardrails)
+            self._execute_single_step(pending)
 
     def _finalize(self):
         index = self._read_json(self._index_file)
