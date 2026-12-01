@@ -25,6 +25,7 @@
 5. **AC는 실행 가능한 커맨드** — "~가 동작해야 한다" 같은 추상적 서술이 아닌 `npm run build && npm test` 같은 실제 실행 가능한 검증 커맨드를 포함한다. execute.py가 step 세션 종료 후 `## Acceptance Criteria` 섹션의 첫 ```bash 블록을 프로젝트 루트에서 `bash -e -x -o pipefail`로 독립 재실행하고, exit code 0일 때만 통과로 인정한다. 따라서 AC 블록은 반드시 존재해야 하며(없으면 실행 거부), 사람 입력이 필요 없는 비대화형 커맨드로만 작성한다.
 6. **주의사항은 구체적으로** — "조심해라" 대신 "X를 하지 마라. 이유: Y" 형식으로 적는다.
 7. **네이밍** — step name은 kebab-case slug로, 해당 step의 핵심 모듈/작업을 한두 단어로 표현한다 (예: `project-setup`, `api-layer`, `auth-flow`).
+8. **문서 지정** — `## 읽어야 할 파일`에 이 step에 필요한 `docs/*.md`만 적는다. execute.py는 CLAUDE.md와 여기에 적힌 docs만 프롬프트에 넣는다(하나도 없으면 전부). 이유: docs 전체를 매번 넣으면 프롬프트 예산(30,000자)을 넘기 쉽고, 무관한 문서는 step의 주의를 흐린다.
 
 ### D. 파일 생성
 
@@ -142,7 +143,7 @@ Python이 없고 `uv`만 있는 환경(예: 이 Windows PC)에서는 `uv run --n
 execute.py가 자동으로 처리하는 것:
 
 - `feat-{task-name}` 브랜치 생성/checkout
-- 가드레일 주입 — CLAUDE.md + docs/*.md 내용을 매 step 프롬프트에 포함
+- 가드레일 주입 — CLAUDE.md와, step 파일 `## 읽어야 할 파일`에 적힌 `docs/*.md`만 매 step 프롬프트에 포함 (적힌 docs가 없으면 전부)
 - 컨텍스트 누적 — 완료된 step의 summary를 다음 step 프롬프트에 전달 (한 건당 200자에서 자름)
 - 프롬프트 크기 감시 — 프롬프트는 stdin으로 전달(명령줄 길이 제한 없음). 30,000자를 넘으면 경고하고 metrics에 규칙 문서/요약/step 파일별 크기를 기록. 경고가 나오면 docs를 지도(목차) 방식으로 바꿀 시점이다
 - AC 독립 재검증 — 세션이 `completed`로 기록해도 하네스가 AC를 직접 재실행해 통과해야만 완료 처리

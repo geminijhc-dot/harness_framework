@@ -146,6 +146,24 @@ class TestJsonHelpers:
 # ---------------------------------------------------------------------------
 
 class TestLoadGuardrails:
+    STEP_NAMING_ARCH = (
+        "# Step 0\n\n## 읽어야 할 파일\n\n- `/docs/arch.md`\n- `src/app.py`\n\n"
+        "## 작업\n\ndocs/guide.md 는 보지 마라\n"
+    )
+
+    def test_only_docs_named_in_read_section(self, tmp_project):
+        with patch.object(ex, "ROOT", tmp_project):
+            result = ex.StepExecutor._load_guardrails(self.STEP_NAMING_ARCH)
+        assert "# Rules" in result
+        assert "# Architecture" in result
+        assert "# Guide" not in result  # 읽어야 할 파일 섹션 밖의 언급은 무시
+
+    def test_unknown_doc_names_fall_back_to_all_docs(self, tmp_project):
+        step_md = "# Step 0\n\n## 읽어야 할 파일\n\n- `/docs/missing.md`\n"
+        with patch.object(ex, "ROOT", tmp_project):
+            result = ex.StepExecutor._load_guardrails(step_md)
+        assert "# Architecture" in result and "# Guide" in result
+
     def test_loads_claude_md_and_docs(self, executor, tmp_project):
         with patch.object(ex, "ROOT", tmp_project):
             result = executor._load_guardrails()
@@ -775,7 +793,7 @@ class TestExecuteSingleStepAc:
 
         with patch.object(git_executor, "_invoke_claude", side_effect=_fake_session(git_executor, action=work)), \
              patch.object(git_executor, "_run_ac", return_value=(True, "")) as run_ac:
-            assert git_executor._execute_single_step(self.STEP, "") is True
+            assert git_executor._execute_single_step(self.STEP) is True
         run_ac.assert_called_once()
 
         log = _git(tmp_project, "log", "--format=%s")
@@ -806,7 +824,7 @@ class TestExecuteSingleStepAc:
              patch.object(git_executor, "_run_ac", return_value=ac_fail), \
              patch.object(git_executor, "_update_top_index") as top:
             with pytest.raises(SystemExit) as exc_info:
-                git_executor._execute_single_step(self.STEP, "")
+                git_executor._execute_single_step(self.STEP)
         assert exc_info.value.code == 1
         assert invoke.call_count == ex.StepExecutor.MAX_RETRIES
         assert "TS2304 error" in invoke.call_args_list[1][0][1]  # 실제 AC 출력이 재시도 프롬프트로
@@ -833,7 +851,7 @@ class TestExecuteSingleStepAc:
              patch.object(git_executor, "_run_ac", return_value=(True, "")) as run_ac, \
              patch.object(git_executor, "_update_top_index"):
             with pytest.raises(SystemExit):
-                git_executor._execute_single_step(self.STEP, "")
+                git_executor._execute_single_step(self.STEP)
         run_ac.assert_not_called()
         assert "tests/test_core.py" in invoke.call_args_list[1][0][1]  # 복원 대상이 재시도 프롬프트로
         assert _metrics(phase_dir)[0]["verify"] == "tests_deleted"
@@ -842,7 +860,7 @@ class TestExecuteSingleStepAc:
         with patch.object(git_executor, "_invoke_claude", side_effect=_fake_session(git_executor, status="blocked")), \
              patch.object(git_executor, "_update_top_index"):
             with pytest.raises(SystemExit) as exc_info:
-                git_executor._execute_single_step(self.STEP, "")
+                git_executor._execute_single_step(self.STEP)
         assert exc_info.value.code == 2
         [row] = _metrics(phase_dir)
         assert row["outcome"] == "blocked"
@@ -854,7 +872,7 @@ class TestExecuteSingleStepAc:
         with patch.object(git_executor, "_invoke_claude", side_effect=_fake_session(git_executor)), \
              patch.object(git_executor, "_run_ac", side_effect=interrupted_ac):
             with pytest.raises(KeyboardInterrupt):
-                git_executor._execute_single_step(self.STEP, "")
+                git_executor._execute_single_step(self.STEP)
         step = git_executor._read_json(git_executor._index_file)["steps"][2]
         assert step["status"] == "pending"
         [row] = _metrics(phase_dir)
@@ -863,9 +881,10 @@ class TestExecuteSingleStepAc:
     def test_prompt_size_is_recorded_and_budget_warned(self, git_executor, phase_dir, capsys):
         guardrails = "규칙" * 100
         with patch.object(ex.StepExecutor, "PROMPT_BUDGET_CHARS", 50), \
+             patch.object(git_executor, "_load_guardrails", return_value=guardrails), \
              patch.object(git_executor, "_invoke_claude", side_effect=_fake_session(git_executor)), \
              patch.object(git_executor, "_run_ac", return_value=(True, "")):
-            git_executor._execute_single_step(self.STEP, guardrails)
+            git_executor._execute_single_step(self.STEP)
         [row] = _metrics(phase_dir)
         assert row["guardrails_chars"] == len(guardrails)
         assert row["prompt_chars"] > len(guardrails) + len(STEP_WITH_AC) - 1
@@ -873,16 +892,27 @@ class TestExecuteSingleStepAc:
         assert row["over_budget"] is True
         assert "기준 50자 초과" in capsys.readouterr().out
 
+    def test_guardrails_follow_the_step_files_read_section(self, git_executor, tmp_project, phase_dir):
+        (phase_dir / "step2.md").write_text(
+            "# Step 2: UI\n\n## 읽어야 할 파일\n\n- `/docs/guide.md`\n\n" + STEP_WITH_AC, encoding="utf-8")
+        with patch.object(ex, "ROOT", tmp_project), \
+             patch.object(git_executor, "_invoke_claude", side_effect=_fake_session(git_executor)) as invoke, \
+             patch.object(git_executor, "_run_ac", return_value=(True, "")):
+            git_executor._execute_single_step(self.STEP)
+        prompt = invoke.call_args[0][1]
+        assert "# Guide" in prompt
+        assert "# Architecture" not in prompt
+
     def test_prompt_within_budget_is_not_flagged(self, git_executor, phase_dir):
         with patch.object(git_executor, "_invoke_claude", side_effect=_fake_session(git_executor)), \
              patch.object(git_executor, "_run_ac", return_value=(True, "")):
-            git_executor._execute_single_step(self.STEP, "")
+            git_executor._execute_single_step(self.STEP)
         assert _metrics(phase_dir)[0]["over_budget"] is False
 
     def test_missing_ac_block_exits_before_invoking(self, executor, phase_dir):
         (phase_dir / "step2.md").write_text("# Step 2\n\n## 작업\n\nUI\n", encoding="utf-8")
         with patch.object(executor, "_invoke_claude") as invoke:
             with pytest.raises(SystemExit) as exc_info:
-                executor._execute_single_step(self.STEP, "")
+                executor._execute_single_step(self.STEP)
         assert exc_info.value.code == 1
         invoke.assert_not_called()
