@@ -87,7 +87,8 @@ step 실행 중의 검증은 Stop hook이 아니라 AC 재검증이 담당하므
    uv run --no-project python scripts/execute.py <task>   # Windows (Python 미설치 시)
    ```
 
-3. **회고**
+3. **phase 종료 확인** — PR 전에 `/review`로 검토하고, mock으로만 검증한 부분은 실제 환경에서 주요 흐름을 확인합니다. 찾은 결함은 테스트를 먼저 쓰고 `fix:`로 커밋합니다(`/harness`의 "E-2").
+4. **회고**
 
    ```bash
    python3 scripts/report.py <task>
