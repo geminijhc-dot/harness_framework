@@ -9,7 +9,9 @@ Usage:
 import argparse
 import json
 import re
+import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +46,45 @@ def summarize(rows: list) -> dict:
         s["tests_modified"].update(r.get("tests_modified") or [])
         s["outcome"] = r.get("outcome")
     return steps
+
+
+def _git(root: Path, *args) -> str:
+    r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    return r.stdout if r.returncode == 0 else ""
+
+
+def _commits(root: Path) -> list:
+    """merge를 뺀 커밋 목록: sha, 커밋 시각(unix), 제목, 바뀐 파일."""
+    out = _git(root, "log", "--no-merges", "--name-only", "--format=%x1e%H%x09%ct%x09%s")
+    commits = []
+    for chunk in out.split("\x1e")[1:]:
+        head, *files = chunk.strip("\n").split("\n")
+        sha, ct, subject = head.split("\t", 2)
+        commits.append({"sha": sha, "time": int(ct), "subject": subject, "files": {f for f in files if f}})
+    return commits
+
+
+def post_phase_fixes(root: Path, phase_dir_name: str) -> list:
+    """phase 완료 뒤 들어온 fix 커밋 중, 그 phase의 step 커밋이 만든·고친 파일을 건드린 것(오래된 순).
+    AC를 통과한 뒤에 드러난 결함이므로 회고의 출발점이다. 한 커밋이 여러 phase에 잡힐 수 있다."""
+    idx = json.loads((root / "phases" / phase_dir_name / "index.json").read_text(encoding="utf-8"))
+    if not idx.get("completed_at"):
+        return []
+    done = datetime.strptime(idx["completed_at"], "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    commits = _commits(root)
+    prefix = f"feat({idx.get('phase', phase_dir_name)}): step "
+    phase_files = set().union(*(c["files"] for c in commits if c["subject"].startswith(prefix)))
+    return [c for c in reversed(commits)
+            if c["time"] > done and re.match(r"fix[(:!]", c["subject"]) and c["files"] & phase_files]
+
+
+def render_fixes(fixes: list) -> str:
+    if not fixes:
+        return "phase 이후 fix 커밋: 0건"
+    out = [f"phase 이후 fix 커밋: {len(fixes)}건 — AC를 통과한 뒤 드러난 결함이다. 각각 원인을 분류하라(/harness F. 회고)"]
+    out += [f"- {c['sha'][:7]} {c['subject']}" for c in fixes]
+    return "\n".join(out)
 
 
 def transcript_path(root: Path, session_id: str) -> Path:
@@ -106,6 +147,8 @@ def main():
         print(f"ERROR: {phase_dir} not found")
         sys.exit(1)
     print(render(load_rows(phase_dir), ROOT))
+    print()
+    print(render_fixes(post_phase_fixes(ROOT, args.phase_dir)))
 
 
 if __name__ == "__main__":
