@@ -36,6 +36,7 @@ Claude Code로 기능을 **step 단위로 나눠 자동 구현**하는 하네스
 .claude/settings.json          # 이미 있다면 hooks 항목만 합칩니다
 scripts/execute.py             # step 실행기
 scripts/report.py              # 측정 리포트
+.claude/agents/step-spec-reviewer.md  # /harness D-4 — 실행 전 step 스펙 검토
 CLAUDE.md                      # 템플릿 — 프로젝트에 맞게 채움
 docs/                          # 템플릿 — 프로젝트에 맞게 채움
 ```
@@ -77,7 +78,7 @@ step 실행 중의 검증은 Stop hook이 아니라 AC 재검증이 담당하므
 
 ## 사용 흐름
 
-1. **설계** — Claude Code에서 `/harness`를 실행합니다. 문서를 읽고 논의한 뒤 step 계획 초안을 만들고, 승인하면 `phases/<task>/` 아래에 `index.json`과 `step{N}.md`를 생성합니다.
+1. **설계** — Claude Code에서 `/harness`를 실행합니다. 문서를 읽고 논의한 뒤 step 계획 초안을 만들고, 승인하면 `phases/<task>/` 아래에 `index.json`과 `step{N}.md`를 생성합니다. 생성 후 `step-spec-reviewer` 에이전트가 step 파일을 docs와 대조해 조건 누락이나 실패 처리 누락을 보고하고, 고를 것만 반영합니다.
 2. **실행**
 
    ```bash
